@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1e3a5f">
+<meta name="robots" content="noindex">
+<title>독서학습허브</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { color-scheme: light dark; --bg:#f3efe8; --card:#fff; --ink:#1c1b19; --soft:#5d5850; --line:#cfc8bc; --main:#1e3a5f; --on:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181b; --card:#202327; --ink:#ece9e3; --soft:#b0aba1; --line:#3d4248; --main:#8fb8e8; --on:#10202f; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.7 system-ui, sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+  header { position:sticky; top:0; display:flex; gap:8px; align-items:center; padding:10px 14px; background:var(--card); border-bottom:1px solid var(--line); z-index:1; }
+  header h1 { font-size:1.05rem; margin:0; flex:1; }
+  main { max-width:760px; margin:0 auto; padding:14px; }
+  button { font:inherit; min-height:44px; padding:6px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); }
+  button.main { background:var(--main); color:var(--on); border-color:var(--main); font-weight:700; }
+  button.row { display:block; width:100%; text-align:left; margin-bottom:8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
+  .card h3 { margin:0 0 6px; font-size:1.05rem; }
+  .soft { color:var(--soft); font-size:.9rem; }
+  .src { white-space:pre-wrap; }
+  .nav { display:flex; gap:8px; margin:12px 0; }
+  .nav button { flex:1; }
+</style>
+</head>
+<body>
+<header><button id="back" hidden>← 뒤로</button><h1>독서학습허브 (시험판)</h1><button id="sync" class="main">업데이트</button></header>
+<main><p id="msg" class="soft" role="status"></p><div id="view"></div></main>
+<script src="config.js"></script>
+<script>
+'use strict';
+const PAGE = 6000;               // 원문을 한 번에 보여 줄 글자 수
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const say = t => { $('msg').textContent = t; };
+let books = [];
+
+// ── 폰 안 저장소 ──
+const idb = new Promise((ok, no) => {
+  const r = indexedDB.open('readinghub', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const kv = async (mode, fn) => { const db = await idb; return new Promise((ok, no) => {
+  const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+  t.oncomplete = () => ok(q.result); t.onerror = () => no(t.error); }); };
+const load = k => kv('readonly', s => s.get(k));
+const save = (k, v) => kv('readwrite', s => s.put(v, k));
+
+// ── 구글 로그인과 드라이브 ──
+let token = '', tokenEnd = 0;
+const gis = () => new Promise((ok, no) => {
+  if (window.google?.accounts) return ok();
+  const s = document.createElement('script');
+  s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = () => no(new Error('구글 로그인을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'));
+  document.head.append(s);
+});
+async function signIn() {
+  if (Date.now() < tokenEnd) return;
+  await gis();
+  await new Promise((ok, no) => google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID, scope: 'https://www.googleapis.com/auth/drive.file', prompt: '',
+    callback: r => { if (r.error) return no(new Error('로그인하지 못했습니다: ' + r.error)); token = r.access_token; tokenEnd = Date.now() + (r.expires_in - 60) * 1000; ok(); },
+    error_callback: e => no(new Error('로그인 창이 닫혔습니다: ' + e.type)),
+  }).requestAccessToken());
+}
+const api = async path => {
+  const r = await fetch('https://www.googleapis.com/drive/v3/files' + path, { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) throw new Error('드라이브 응답 오류 ' + r.status);
+  return r;
+};
+async function download(name) {
+  const q = `name='${name.replace(/[\\']/g, '\\$&')}' and trashed=false`;
+  const { files } = await (await api(`?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&fields=files(id)`)).json();
+  if (!files.length) throw new Error('앱에서 보이지 않는 파일입니다: ' + name);
+  return (await api(`/${files[0].id}?alt=media`)).arrayBuffer();
+}
+const text = buf => new TextDecoder().decode(buf);
+const gunzip = buf => new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+
+async function sync() {
+  $('sync').disabled = true;
+  try {
+    say('로그인 확인 중…'); await signIn();
+    say('목록 확인 중…');
+    const man = JSON.parse(text(await download('manifest.json')));
+    const have = (await load('hashes')) || {};
+    let n = 0;
+    for (const p of man.packs) if (have[p.name] !== p.hash) {
+      say(`받는 중… ${++n}`);
+      await save('pack:' + p.name, await gunzip(await download(p.name)));
+      have[p.name] = p.hash; await save('hashes', have);
+    }
+    await save('packNames', man.packs.map(p => p.name));
+    await openBooks(); say(n ? `${books.length}권을 저장했습니다. 이제 인터넷 없이도 열립니다.` : '이미 최신입니다.');
+  } catch (e) { say('⚠️ ' + e.message); }
+  $('sync').disabled = false;
+}
+
+// ── 화면 ──
+const show = (html, route) => { $('view').innerHTML = html; $('back').hidden = route === '#'; scrollTo(0, 0); };
+async function openBooks() {
+  books = [];
+  for (const n of (await load('packNames')) || []) books.push(...JSON.parse(await load('pack:' + n)));
+  await render();
+}
+async function render() {
+  const [b, c, at] = location.hash.slice(1).split('/').map(x => x === '' ? undefined : Number(x));
+  const book = books[b], ch = book?.chapters[c];
+  if (!book) return show(books.length ? books.map((x, i) => `<button class="row" data-go="${i}"><b>${esc(x.title)}</b><br><span class="soft">${esc(x.author)} · ${x.chapters.length}장</span></button>`).join('')
+    : '<div class="card">아직 받은 책이 없습니다. 「업데이트」를 눌러 구글에 로그인하고 책을 받아 주세요.</div>', '#');
+  if (!ch) return show(`<h2>${esc(book.title)}</h2>` + book.chapters.map((x, i) => {
+    const s = book.sourceAt[i];
+    return `<div class="card"><h3>${esc(x.no)} ${esc(x.title)}</h3><p>${esc(x.theme)}</p>
+      <button data-go="${b}/${i}/${s ? s.at : 0}">원문 보기</button> <span class="soft">${!s ? '위치를 찾지 못해 처음부터 엽니다' : s.est ? '추정 위치' : ''}</span></div>`; }).join(''), 'book');
+  let src = await load('src:' + book.sourceMd);
+  if (!src) {
+    try { say('원문 받는 중…'); await signIn(); src = text(await download(book.sourceMd)); await save('src:' + book.sourceMd, src); say(''); }
+    catch (e) { say('⚠️ ' + (navigator.onLine ? e.message : '이 책의 원문은 아직 받지 않았습니다. 인터넷에 연결한 뒤 다시 열어 주세요.')); return show('', 'src'); }
+  }
+  const s = book.sourceAt[c], page = (src.slice(0, at + 1).match(/\[p\.\d+\]/g) || []).pop() || '';
+  const nav = `<div class="nav"><button data-go="${b}/${c}/${Math.max(0, at - PAGE)}" ${at ? '' : 'disabled'}>← 이전</button><button data-go="${b}/${c}/${at + PAGE}" ${at + PAGE < src.length ? '' : 'disabled'}>다음 →</button></div>`;
+  show(`<h2>${esc(ch.no)} ${esc(ch.title)}</h2><p class="soft">원문 ${esc(page)} ${Math.round(at / src.length * 100)}% 지점${s?.est ? ' · 추정 위치라 앞뒤로 어긋날 수 있습니다' : ''}</p>${nav}<div class="card src">${esc(src.slice(at, at + PAGE).replace(/\r/g, ''))}</div>${nav}`, 'src');
+}
+document.addEventListener('click', e => { const t = e.target.closest('[data-go]'); if (t) location.hash = t.dataset.go; });
+$('back').onclick = () => history.back();
+$('sync').onclick = sync;
+addEventListener('hashchange', () => { say(''); render(); });
+navigator.serviceWorker?.register('sw.js');
+navigator.storage?.persist?.();
+openBooks();
+</script>
+</body>
+</html>
