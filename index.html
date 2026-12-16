@@ -8,29 +8,34 @@
 <title>독서학습허브</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="hub.css">
 <style>
-  :root { color-scheme: light dark; --bg:#f3efe8; --card:#fff; --ink:#1c1b19; --soft:#5d5850; --line:#cfc8bc; --main:#1e3a5f; --on:#fff; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16181b; --card:#202327; --ink:#ece9e3; --soft:#b0aba1; --line:#3d4248; --main:#8fb8e8; --on:#10202f; } }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.7 system-ui, sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
-  header { position:sticky; top:0; display:flex; gap:8px; align-items:center; padding:10px 14px; background:var(--card); border-bottom:1px solid var(--line); z-index:1; }
-  header h1 { font-size:1.05rem; margin:0; flex:1; }
-  main { max-width:760px; margin:0 auto; padding:14px; }
-  button { font:inherit; min-height:44px; padding:6px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); }
-  button.main { background:var(--main); color:var(--on); border-color:var(--main); font-weight:700; }
-  button.row { display:block; width:100%; text-align:left; margin-bottom:8px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
-  .card h3 { margin:0 0 6px; font-size:1.05rem; }
-  .soft { color:var(--soft); font-size:.9rem; }
+  /* 색·글자·단추는 hub.css(허브와 같은 모양)를 쓰고, 여기에는 앱에만 있는 부분만 둔다 */
+  header { display:flex; gap:8px; align-items:center; padding:8px var(--gutter); background:var(--surface); border-bottom:1px solid var(--line); }
+  header h1 { font-size:var(--fs-md); margin:0; flex:1; }
+  main { max-width:1100px; margin:0 auto; padding:12px var(--gutter) 32px; }
+  .soft { color:var(--text-soft); font-size:var(--fs-sm); }
+  .row { display:block; width:100%; text-align:left; margin-bottom:8px; }
   .src { white-space:pre-wrap; }
   .nav { display:flex; gap:8px; margin:12px 0; }
-  .nav button { flex:1; }
+  .nav .btn { flex:1; }
+  .toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
+  /* 허브의 가로 화면 메뉴 띠 자리는 앱에 없다 */
+  @media (min-width: 560px) and (max-height: 500px) { body { padding-left:0; } }
 </style>
 </head>
 <body>
-<header><button id="back" hidden>← 뒤로</button><h1>독서학습허브 (시험판)</h1><button id="sync" class="main">업데이트</button></header>
-<main><p id="msg" class="soft" role="status"></p><div id="view"></div></main>
+<header><button id="back" class="btn" hidden>← 뒤로</button><h1>독서학습허브 (시험판)</h1><button id="sync" class="btn btn-primary">업데이트</button></header>
+<main><p id="backup" class="soft"></p><p id="msg" class="soft" role="status"></p><div id="view"></div></main>
+<div class="toast" id="toast"></div>
+<script>
+// 폰 설정(밝게/어둡게)을 따른다
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const setTheme = () => { document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light'; };
+setTheme(); dark.addEventListener?.('change', setTheme);
+</script>
 <script src="config.js"></script>
+<script src="book.js"></script>
 <script>
 'use strict';
 const PAGE = 6000;               // 원문을 한 번에 보여 줄 글자 수
@@ -73,14 +78,106 @@ const api = async path => {
   if (!r.ok) throw new Error('드라이브 응답 오류 ' + r.status);
   return r;
 };
-async function download(name) {
-  const q = `name='${name.replace(/[\\']/g, '\\$&')}' and trashed=false`;
+async function findId(name, extra = '') {
+  const q = `name='${name.replace(/[\\']/g, '\\$&')}' and trashed=false${extra}`;
   const { files } = await (await api(`?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&fields=files(id)`)).json();
-  if (!files.length) throw new Error('앱에서 보이지 않는 파일입니다: ' + name);
-  return (await api(`/${files[0].id}?alt=media`)).arrayBuffer();
+  return files.length ? files[0].id : null;
+}
+async function download(name) {
+  const id = await findId(name);
+  if (!id) throw new Error('앱에서 보이지 않는 파일입니다: ' + name);
+  return (await api(`/${id}?alt=media`)).arrayBuffer();
 }
 const text = buf => new TextDecoder().decode(buf);
 const gunzip = buf => new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+
+// ── 학습 기록 백업 (드라이브 「독서학습허브/폰기록.json」) ──
+// 이 폰이 백업과 처음 연결될 때(「업데이트」) 한 번 합치고(같은 항목은 폰 쪽을 남김), 그 뒤로는 폰 기록으로 덮어쓴다.
+// 로그인 창은 「업데이트」에서만 띄운다. 로그인이 끊겨 있으면 「백업 대기」로 두었다가 다음 업데이트 때 올린다.
+const BACKUP_NAME = '폰기록.json', FOLDER = '독서학습허브', META_KEY = 'hub_backup_meta';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const RECORD_KEYS = ['readChapters', 'quizAnswers', 'recallState', 'notes'];   // 메모·읽음·퀴즈·되새김
+const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch (e) { return {}; } })();
+const saveMeta = () => { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) {} };
+const record = () => Object.fromEntries(RECORD_KEYS.map(k => [k, Hub.state()[k] || {}]));
+const signedIn = () => Date.now() < tokenEnd;
+const pad = n => String(n).padStart(2, '0');
+let backingUp = false, timer = 0;
+
+function backupLabel() {
+  if (backingUp) return '기록 백업 중…';
+  if (meta.pending) return timer && signedIn() ? '기록 백업 대기 — 곧 올립니다' : '기록 백업 대기 — 「업데이트」를 누르면 올립니다';
+  if (meta.at) { const d = new Date(meta.at); return `기록 백업 ${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+  return '기록 백업 — 「업데이트」를 누르면 시작합니다';
+}
+function showBackup() {
+  $('backup').textContent = backupLabel();
+  const st = $('note-status'); if (st) st.textContent = '폰에 자동 저장 · ' + backupLabel();
+}
+const later = () => { clearTimeout(timer); timer = setTimeout(() => { timer = 0; backup().then(e => e && say(e)); }, 5000); };
+
+async function putBackup(body) {
+  const auth = { Authorization: 'Bearer ' + token };
+  if (meta.fileId) {
+    const r = await fetch(`${UPLOAD}/${meta.fileId}?uploadType=media`, { method: 'PATCH', headers: { ...auth, 'Content-Type': 'application/json' }, body });
+    if (r.ok) return;
+    if (r.status !== 404) throw new Error('드라이브 응답 오류 ' + r.status);
+    meta.fileId = null;   // 드라이브에서 지워졌으면 새로 만든다
+  }
+  const folder = await findId(FOLDER, " and mimeType='application/vnd.google-apps.folder'");
+  const head = JSON.stringify({ name: BACKUP_NAME, mimeType: 'application/json', ...(folder ? { parents: [folder] } : {}) });
+  const b = 'readinghub' + Date.now();
+  const r = await fetch(`${UPLOAD}?uploadType=multipart&fields=id`, {
+    method: 'POST', headers: { ...auth, 'Content-Type': `multipart/related; boundary=${b}` },
+    body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${head}\r\n--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${body}\r\n--${b}--`,
+  });
+  if (!r.ok) throw new Error('드라이브 응답 오류 ' + r.status);
+  meta.fileId = (await r.json()).id;
+}
+
+/* 올릴 것이 있고 로그인이 살아 있으면 올린다. 실패하면 알릴 문구를 돌려준다 */
+async function backup() {
+  if (!meta.pending || backingUp || !meta.linked || !signedIn()) { showBackup(); return ''; }
+  backingUp = true; showBackup();
+  const sent = JSON.stringify(record());
+  let err = '';
+  try {
+    await putBackup(JSON.stringify({ version: 1, savedAt: new Date().toISOString(), record: JSON.parse(sent) }));
+    meta.sent = sent; meta.at = Date.now(); meta.pending = JSON.stringify(record()) !== sent;   // 올리는 사이 바뀌었으면 다시 올린다
+  } catch (e) {
+    if (/ 401$/.test(e.message)) tokenEnd = 0;   // 로그인이 끊김: 다음 「업데이트」 때 올린다
+    else err = '⚠️ 기록을 백업하지 못했습니다: ' + e.message;
+  }
+  backingUp = false; saveMeta();
+  if (meta.pending && !err && signedIn()) later();
+  showBackup();
+  return err;
+}
+
+/* 이 폰이 백업과 처음 연결될 때 한 번: 백업이 있으면 폰 기록과 합친다 */
+async function linkBackup() {
+  if (meta.linked) return '';
+  const id = await findId(BACKUP_NAME);
+  let note = '';
+  if (id) {
+    const saved = JSON.parse(text(await (await api(`/${id}?alt=media`)).arrayBuffer())).record || {};
+    const local = record();
+    Hub.setRecord(Object.fromEntries(RECORD_KEYS.map(k => [k, Object.assign({}, saved[k], local[k])])));
+    meta.fileId = id; note = ' 백업해 둔 학습 기록을 되살렸습니다.';
+  }
+  meta.linked = true; meta.pending = true; saveMeta();
+  return note;
+}
+
+Hub.setBackupLabel(backupLabel);
+Hub.onChange(() => {
+  if (JSON.stringify(record()) === meta.sent) return;   // 탭 이동처럼 기록이 아닌 변경
+  meta.pending = true; saveMeta();
+  if (meta.linked && signedIn()) later();
+  showBackup();
+});
+// 앱을 닫거나 다른 앱으로 넘어가면 기다리지 않고 바로 올린다
+document.addEventListener('visibilitychange', () => { if (document.hidden && timer) { clearTimeout(timer); timer = 0; backup(); } });
 
 async function sync() {
   $('sync').disabled = true;
@@ -96,8 +193,14 @@ async function sync() {
       have[p.name] = p.hash; await save('hashes', have);
     }
     await save('packNames', man.packs.map(p => p.name));
-    await openBooks(); say(n ? `${books.length}권을 저장했습니다. 이제 인터넷 없이도 열립니다.` : '이미 최신입니다.');
-  } catch (e) { say('⚠️ ' + e.message); }
+    await openBooks();
+    let note = n ? `${books.length}권을 저장했습니다. 이제 인터넷 없이도 열립니다.` : '이미 최신입니다.';
+    say(note + ' 학습 기록 확인 중…');
+    note += await linkBackup();
+    clearTimeout(timer); timer = 0;
+    const err = await backup();
+    say(err ? note + ' ' + err : note);
+  } catch (e) { say('⚠️ ' + e.message); showBackup(); }
   $('sync').disabled = false;
 }
 
@@ -111,19 +214,16 @@ async function openBooks() {
 async function render() {
   const [b, c, at] = location.hash.slice(1).split('/').map(x => x === '' ? undefined : Number(x));
   const book = books[b], ch = book?.chapters[c];
-  if (!book) return show(books.length ? books.map((x, i) => `<button class="row" data-go="${i}"><b>${esc(x.title)}</b><br><span class="soft">${esc(x.author)} · ${x.chapters.length}장</span></button>`).join('')
+  if (!book) return show(books.length ? books.map((x, i) => `<button class="btn row" data-go="${i}"><b>${esc(x.title)}</b><br><span class="soft">${esc(x.author)} · ${x.chapters.length}장</span></button>`).join('')
     : '<div class="card">아직 받은 책이 없습니다. 「업데이트」를 눌러 구글에 로그인하고 책을 받아 주세요.</div>', '#');
-  if (!ch) return show(`<h2>${esc(book.title)}</h2>` + book.chapters.map((x, i) => {
-    const s = book.sourceAt[i];
-    return `<div class="card"><h3>${esc(x.no)} ${esc(x.title)}</h3><p>${esc(x.theme)}</p>
-      <button data-go="${b}/${i}/${s ? s.at : 0}">원문 보기</button> <span class="soft">${!s ? '위치를 찾지 못해 처음부터 엽니다' : s.est ? '추정 위치' : ''}</span></div>`; }).join(''), 'book');
+  if (!ch) { show('', 'book'); return Hub.open(books, b); }   // 허브와 같은 학습 화면 (book.js)
   let src = await load('src:' + book.sourceMd);
   if (!src) {
     try { say('원문 받는 중…'); await signIn(); src = await gunzip(await download(book.sourceMd + '.gz')); await save('src:' + book.sourceMd, src); say(''); }
     catch (e) { say('⚠️ ' + (navigator.onLine ? e.message : '이 책의 원문은 아직 받지 않았습니다. 인터넷에 연결한 뒤 다시 열어 주세요.')); return show('', 'src'); }
   }
   const s = book.sourceAt[c], page = (src.slice(0, at + 1).match(/\[p\.\d+\]/g) || []).pop() || '';
-  const nav = `<div class="nav"><button data-go="${b}/${c}/${Math.max(0, at - PAGE)}" ${at ? '' : 'disabled'}>← 이전</button><button data-go="${b}/${c}/${at + PAGE}" ${at + PAGE < src.length ? '' : 'disabled'}>다음 →</button></div>`;
+  const nav = `<div class="nav"><button class="btn" data-go="${b}/${c}/${Math.max(0, at - PAGE)}" ${at ? '' : 'disabled'}>← 이전</button><button class="btn" data-go="${b}/${c}/${at + PAGE}" ${at + PAGE < src.length ? '' : 'disabled'}>다음 →</button></div>`;
   show(`<h2>${esc(ch.no)} ${esc(ch.title)}</h2><p class="soft">원문 ${esc(page)} ${Math.round(at / src.length * 100)}% 지점${s?.est ? ' · 추정 위치라 앞뒤로 어긋날 수 있습니다' : ''}</p>${nav}<div class="card src">${esc(src.slice(at, at + PAGE).replace(/\r/g, ''))}</div>${nav}`, 'src');
 }
 document.addEventListener('click', e => { const t = e.target.closest('[data-go]'); if (t) location.hash = t.dataset.go; });
@@ -132,6 +232,7 @@ $('sync').onclick = sync;
 addEventListener('hashchange', () => { say(''); render(); });
 navigator.serviceWorker?.register('sw.js');
 navigator.storage?.persist?.();
+showBackup();
 openBooks();
 </script>
 </body>
