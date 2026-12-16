@@ -119,7 +119,7 @@ async function render() {
       <button data-go="${b}/${i}/${s ? s.at : 0}">원문 보기</button> <span class="soft">${!s ? '위치를 찾지 못해 처음부터 엽니다' : s.est ? '추정 위치' : ''}</span></div>`; }).join(''), 'book');
   let src = await load('src:' + book.sourceMd);
   if (!src) {
-    try { say('원문 받는 중…'); await signIn(); src = text(await download(book.sourceMd)); await save('src:' + book.sourceMd, src); say(''); }
+    try { say('원문 받는 중…'); await signIn(); src = await gunzip(await download(book.sourceMd + '.gz')); await save('src:' + book.sourceMd, src); say(''); }
     catch (e) { say('⚠️ ' + (navigator.onLine ? e.message : '이 책의 원문은 아직 받지 않았습니다. 인터넷에 연결한 뒤 다시 열어 주세요.')); return show('', 'src'); }
   }
   const s = book.sourceAt[c], page = (src.slice(0, at + 1).match(/\[p\.\d+\]/g) || []).pop() || '';
