@@ -248,13 +248,6 @@ table.compare-table th, table.compare-table td { text-align: left; vertical-alig
 .book-layout { scroll-margin-top: 0; }
 .book-layout > .subtabs { position: sticky; top: 0; z-index: 40; }
 
-.recall-bar { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; }
-.recall-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.recall-head .badge { background: var(--surface); border: 1px solid currentColor; }
-.recall-nav { display: flex; gap: 6px; flex: 1 1 auto; }
-.recall-nav .btn { flex: 1 1 0; white-space: nowrap; }
-.recall-body { margin-top: 12px; }
-.recall-body > .btn { width: 100%; }
 .cue-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 12px; }
 .cue-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 9px 12px; font-size: var(--fs-sm); }
 .cue-label { font-size: var(--fs-xs); font-weight: 800; color: var(--accent); margin-bottom: 2px; }
@@ -341,8 +334,6 @@ details.sub-map summary { font-weight: 700; cursor: pointer; color: var(--primar
   .pair > :only-child { grid-column: 1 / -1; }
   .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
   .cue-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .recall-nav { flex: 0 0 auto; }
-  .recall-body > .btn { width: auto; }
   .book-head { grid-template-columns: minmax(0, 1fr) minmax(280px, 420px); align-items: center; gap: 24px; }
   .row { gap: 12px 24px; padding: 16px 20px; }
   .book-row { grid-template-columns: minmax(0, 1fr) 320px; }
@@ -431,15 +422,8 @@ details.sub-map summary { font-weight: 700; cursor: pointer; color: var(--primar
   .book-title h1 { margin: 0; }
 }
 
-/* ---------- PC 가로 화면: 본문 + 오른쪽 되새김 카드 ---------- */
+/* ---------- PC 가로 화면: 넓은 본문 ---------- */
 @media (min-width: 1400px) {
-  .book-layout.has-recall { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: "tabs recall" "body recall"; grid-template-rows: auto 1fr; column-gap: 22px; }
-  .book-layout > .subtabs { grid-area: tabs; margin-inline: 0; padding-inline: 0; }
-  .book-layout > .tab-body { grid-area: body; min-width: 0; }
-  .book-layout > .recall-bar { grid-area: recall; align-self: start; position: sticky; top: 76px; margin: 6px 0 0; max-height: calc(100vh - 92px); overflow-y: auto; }
-  .recall-bar .cue-grid { grid-template-columns: minmax(0, 1fr); }
-  .recall-bar .recall-nav { flex: 1 1 100%; }
-  .recall-body > .btn { width: 100%; }
   .arg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .arg-grid > .wide { grid-column: 1 / -1; }
   .stack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -458,7 +442,7 @@ details.sub-map summary { font-weight: 700; cursor: pointer; color: var(--primar
 
 @media print {
   :root { --fs-xs: 10px; --fs-sm: 11px; --fs-base: 12px; --fs-md: 13px; --fs-lg: 15px; --fs-xl: 18px; }
-  .topbar, .no-print, .recall-bar, .subtabs, .toc-panel { display: none !important; }
+  .topbar, .no-print, .subtabs, .toc-panel { display: none !important; }
   body { background: #fff; color: #000; padding: 0; }
   .container { max-width: 100%; padding: 0; }
   .book-layout, .study-layout, .stack { display: block !important; }
