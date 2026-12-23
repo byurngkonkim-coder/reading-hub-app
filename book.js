@@ -66,15 +66,16 @@ const Hub = (() => {
   function bookMetrics(book) {
     if (!book) return { totalCh: 0, readCh: 0, totalQ: 0, answeredQ: 0, correctQ: 0, totalM: 0 };
     if (Array.isArray(book.chapters)) {
-      const totalCh = book.chapters.length;
-      const readCh = book.chapters.filter(c => state.readChapters[c.id]).length;
+      const chs = book.chapters.filter(c => !isAppendix(c.id));   // 용어 묶음은 장으로 세지 않는다
+      const totalCh = chs.length;
+      const readCh = chs.filter(c => state.readChapters[c.id]).length;
       const totalQ = (book.quizzes || []).length;
       const answeredQ = (book.quizzes || []).filter(q => state.quizAnswers[q.id] !== undefined).length;
       const correctQ = (book.quizzes || []).filter(q => state.quizAnswers[q.id] === q.answer).length;
       const totalM = (book.memoryQuotes || []).length;
       return { totalCh, readCh, totalQ, answeredQ, correctQ, totalM };
     }
-    const chIds = book.chapterIds || [];
+    const chIds = (book.chapterIds || []).filter(id => !isAppendix(id));
     const qIdx = book.quizIndex || [];
     const mIds = book.quoteIds || [];
     const totalCh = chIds.length;
@@ -610,6 +611,241 @@ const Hub = (() => {
     `;
   }
 
+  /* ── 통합 책 화면(D-022): 「전체 목차 → 장마다 탭 하나 → 복습」 ──────────────────────────
+     장 상세는 ch.detail(okf_detail.py, 분석 문장 그대로). detail 이 없는 예전 분석은 예전 칸을 같은 틀에 넣는다.
+     성경은 예전 화면을 그대로 쓴다. 모양은 PC·폰이 같도록 여기서 한 번만 넣는다. */
+  document.head.insertAdjacentHTML('beforeend', `<style>
+  .bv-nav{gap:6px;align-items:stretch}
+  .bv-nav>button{flex:0 0 150px;white-space:normal;text-align:left;font:inherit;font-size:var(--fs-xs);line-height:1.35;min-height:62px;padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);cursor:pointer}
+  .bv-nav>button>small{display:flex;justify-content:space-between;color:var(--text-soft);font-size:13px}
+  .bv-nav>button>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:700;overflow-wrap:anywhere}
+  .bv-nav>button.active,.bv-nav>button.active>small{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+  .bv-nav>.bv-pin{flex-basis:64px;position:sticky;z-index:1;text-align:center;font-weight:800}
+  .bv-nav>.bv-pin:first-child{left:calc(var(--gutter) * -1)}.bv-nav>.bv-pin:last-child{right:calc(var(--gutter) * -1)}
+  .bv-find{margin:0 0 12px}.bv-find .field{width:100%;max-width:460px}
+  .bv-hits button{display:block;width:100%;text-align:left;font:inherit;font-size:var(--fs-sm);color:var(--text);background:var(--surface);border:0;border-bottom:1px solid var(--border);padding:10px 12px;cursor:pointer;overflow-wrap:anywhere}
+  .bv-hits mark,.bv-found{background:var(--accent-soft);color:inherit}
+  .bv{overflow-wrap:anywhere;word-break:keep-all}
+  .bv h2{margin:0 0 12px}.bv h3{font-size:var(--fs-md);margin:26px 0 10px}
+  .bv p,.bv li{max-width:46em}.bv ul{margin:0;padding-left:20px}.bv li{margin-bottom:7px}
+  .bv .bv-lead{font-size:var(--fs-lg);line-height:1.6;font-weight:700;margin:0 0 10px}
+  .bv-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 30px}
+  .bv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
+  .bv-num{background:var(--primary-soft);border-radius:var(--radius-sm);padding:12px 14px;font-size:var(--fs-xs)}
+  .bv-num b{display:block;font-size:var(--fs-lg);line-height:1.35;color:var(--primary)}
+  .bv-case{background:var(--surface-2);border-radius:var(--radius-sm);padding:12px 14px;font-size:var(--fs-sm)}
+  .bv-case b{display:block;color:var(--primary);margin-bottom:3px}
+  .bv blockquote{margin:0 0 10px;padding:11px 14px;background:var(--accent-soft);border-radius:var(--radius-sm);font-size:var(--fs-sm)}
+  .bv details{border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:8px;background:var(--surface)}
+  .bv summary{padding:11px 14px;cursor:pointer;font-weight:700}
+  .bv summary small{display:block;font-weight:400;font-size:var(--fs-sm);color:var(--text-muted);margin-top:2px}
+  .bv-in{padding:2px 14px 14px}.bv-in>h4{margin:14px 0 6px;font-size:var(--fs-sm);color:var(--primary)}
+  .bv dl{margin:0}.bv dt{font-weight:700}.bv dd{margin:0 0 10px;font-size:var(--fs-sm);color:var(--text-muted)}
+  .bv table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}.bv td{padding:7px 6px;border-top:1px solid var(--border);vertical-align:top}.bv td:first-child{width:40%;color:var(--text-muted)}
+  .bv-toc button{display:grid;grid-template-columns:58px minmax(0,1fr) 20px;gap:2px 10px;width:100%;text-align:left;font:inherit;color:var(--text);background:none;border:0;border-bottom:1px solid var(--border);padding:12px 4px;cursor:pointer}
+  .bv-toc button:hover{background:var(--surface-2)}.bv-toc em{font-style:normal;font-weight:700;font-size:var(--fs-sm);color:var(--accent)}
+  .bv-toc small{grid-column:2;font-size:var(--fs-sm);color:var(--text-muted)}.bv-toc i{grid-row:1;grid-column:3;font-style:normal;color:var(--success);font-weight:800}
+  @media (min-width:1000px){.bv-cols{grid-template-columns:minmax(0,1fr) 310px}.bv-cols>aside h3:first-child{margin-top:0}}
+  </style>`);
+
+  const isClassicBook = book => (book.sourceGrade || {}).label === '원문 권별 머리말 정리';   // 성경
+  const isAppendix = id => String(id).endsWith('-ch-glossary');   // 용어 묶음 — 「복습」의 용어와 같은 내용
+  const tabChapters = book => book.chapters.filter(c => !isAppendix(c.id));
+  const bvText = t => esc(t).replaceAll('**', '').replace(/(\[p\.\s*\d+)\]\s*[~–-]\s*\[p\.\s*(\d+\])/g, '$1~$2').replace(/\[p\.\s*(\d+)(?:\s*[~\-–]\s*(?:p\.)?\s*(\d+))?\]/g, (_, a, b) => `(${a}${b ? '~' + b : ''}쪽)`).replace(/\(\((\d[\d~]*쪽)\)\)/g, '($1)');
+
+  /* 제목에 책의 장 번호가 있으면 그것을 쓴다(자동 번호 「제5장」과 책의 「제3장」이 겹쳐 보이지 않게) */
+  function chapterNames(list) {
+    const own = list.map(c => c.title.match(/^((?:(?:제\s*\d+\s*[장부강막편]|\d+\s*[장부강막편](?=[\s_.:·,(/-])|부록(?=[\s_.:·-]))[\s_.:·,/-]*)+)(.+)$/));
+    const num = list.map(c => c.title.match(/^(\d{1,3})[\s.]+(\D.*)$/));   // 「21 Persist …」처럼 절반 넘게 번호로 시작하는 책
+    if (!own.some(Boolean) && num.filter(Boolean).length * 2 > list.length) num.forEach((m, i) => { own[i] = m; });
+    const any = own.some(Boolean);
+    return list.map((c, i) => own[i]
+      ? { no: own[i][1].replace(/[\s_.:·,/-]+/g, ' ').trim(), title: own[i][2].trim() }
+      : { no: any ? '' : c.no, title: c.title });
+  }
+
+  /* 장을 대표하는 한 문장을 분석 문장 가운데서 고른다. 「이 장은 ~로 시작해」 같은 안내 문장은 거르고, 없으면 크게 보이지 않는다 */
+  function pickLead(text) {
+    const s = String(text || '').split(/(?<=[가-힣][.?!]["'”’)]?)\s+/).filter(Boolean);
+    const guide = /^(이\s?(장|절|책|부분|글)[은는에의]|다음|이어|앞선|먼저|우선|도식|특히|아울러|마지막으로|첫째|둘째|셋째|넷째|다섯째|여섯째|또한|여기서|도입부|원문)|절들|소제목|(시작해|시작한다|시작하며|이어진다|다룬다|살펴본다|소개한다|정리한다)\.?$|[?:]$/;
+    const ok = s.map((x, i) => i).filter(i => !guide.test(s[i]) && s[i].length >= 25 && s[i].length <= 230);
+    const strong = ok.filter(i => /결론|핵심은|요컨대|따라서|결국|즉,/.test(s[i]));
+    const at = strong.length ? strong[strong.length - 1] : ok.length ? ok[ok.length - 1] : s.length === 1 ? 0 : -1;
+    return at < 0 ? { lead: '', rest: s.join(' '), first: s[0] || '' }
+      : { lead: s[at], rest: s.filter((_, i) => i !== at).join(' '), first: s[at] };
+  }
+
+  /* 예전 분석(detail 없음)도 같은 이름의 칸으로 맞춘다 */
+  function chapterDetail(ch) {
+    if (ch.detail) return ch.detail;
+    return {
+      lead: ch.theme, claims: ch.claims, data: ch.evidences, cases: ch.cases, conclusion: ch.conclusion, tips: ch.implications,
+      subs: (ch.subChapters || []).map(s => ({ title: s.title, thesis: [s.summary, s.bridge].filter(Boolean).join(' ') })),
+    };
+  }
+
+  const bvItem = x => { const [a, ...more] = String(x).split('\n'); return bvText(a) + (more.length ? `<ul>${more.map(m => `<li>${bvText(m)}</li>`).join('')}</ul>` : ''); };
+  const bvList = a => `<ul>${a.map(x => `<li>${bvItem(x)}</li>`).join('')}</ul>`;
+  const bvQuotes = a => a.map(q => `<blockquote>${bvItem(q)}</blockquote>`).join('');
+  const bvCases = a => `<div class="bv-grid">${a.map(x => {
+    const m = String(x).match(/^([^\n]{2,70}?)(?:\s+[—–]\s+|:\s+)([\s\S]+)$/);
+    return `<div class="bv-case">${m ? `<b>${bvText(m[1])}</b>${bvItem(m[2])}` : bvItem(x)}</div>`;
+  }).join('')}</div>`;
+  const bvFacts = a => `<table>${a.map(f => `<tr><td>${bvText(f[0])}</td><td>${bvText(f[1])}${f[2] ? ` <small style="color:var(--text-soft);">${bvText(f[2])}</small>` : ''}</td></tr>`).join('')}</table>`;
+  const bvFold = (title, html, sub) => `<details><summary>${title}${sub ? `<small>${sub}</small>` : ''}</summary><div class="bv-in">${html}</div></details>`;
+
+  function subHtml(s) {
+    const p = pickLead(s.thesis);
+    return bvFold(bvText(s.title), [
+      (p.lead ? p.rest : s.thesis) ? `<p>${bvText(p.lead ? p.rest : s.thesis)}</p>` : '',
+      s.data ? `<h4>근거와 데이터</h4>${bvList(s.data)}` : '',
+      s.cases ? `<h4>사례와 인물</h4>${bvCases(s.cases)}` : '',
+      s.quotes ? `<h4>인용</h4>${bvQuotes(s.quotes)}` : '',
+      s.subs ? s.subs.map(subHtml).join('') : '',
+    ].join('') || '<p>더 자세한 내용은 없습니다.</p>', bvText(p.lead));
+  }
+
+  function renderUnifiedOverview(book) {
+    const list = tabChapters(book), names = chapterNames(list);
+    const points = book.summaryPoints || [], bs = book.bookSummary || {};
+    const lead = points[0] || book.oneLineSummary;
+    const intro = points.length && bs.sourceType !== 'web' ? '' : [bs.bookIntro, bs.publisherReview].filter(Boolean).join('\n\n');
+    return `
+      <section class="card bv">
+        <h2>이 책이 말하는 것</h2>
+        <p class="bv-lead">${bvText(lead)}</p>
+        ${points.length > 1 ? bvList(points.slice(1)) : book.deeperMeaning && book.deeperMeaning !== lead ? `<p>${bvText(book.deeperMeaning)}</p>` : ''}
+        ${intro ? `<h3>책소개</h3>${bvFold(`책소개와 서평 펼치기`, `<div class="prose" style="white-space:pre-line;">${esc(intro)}</div>`, esc(bs.sourceName || ''))}` : ''}
+        ${/^https?:/.test(bs.sourceUrl || '') ? `<p><a href="${esc(bs.sourceUrl)}" target="_blank" rel="noopener noreferrer">책소개 원문 보기 ↗</a></p>` : ''}
+        <h3>목차순 핵심</h3>
+        <div class="bv-toc">${list.map((c, i) => `
+          <button data-select-ch="${esc(c.id)}"><em>${esc(names[i].no || '·')}</em><b>${esc(names[i].title)}</b><i>${state.readChapters[c.id] ? '✓' : ''}</i>
+            <small>${bvText(c.detail ? pickLead(c.detail.thesis || ((c.detail.subs || [])[0] || {}).thesis).first : c.theme)}</small></button>`).join('')}
+        </div>
+        ${(book.extraSections || []).length ? `<h3>머리말·맺음말 등</h3>${book.extraSections.map(x => subHtml(Object.assign({ title: x.title }, x.detail))).join('')}` : ''}
+      </section>`;
+  }
+
+  function renderUnifiedChapter(book) {
+    const over = chapterOverrideHtml(book);   // PC: 원문 화면
+    if (over) return over;
+    const list = tabChapters(book), names = chapterNames(list);
+    const i = Math.max(0, list.findIndex(c => c.id === state.chapterByBook[book.id]));
+    const ch = list[i], d = chapterDetail(ch), isRead = !!state.readChapters[ch.id];
+    const p = d.lead ? { lead: d.lead, rest: '' } : pickLead(d.thesis);
+    const facts = d.facts || [], quotes = d.quotes || [];
+    const nums = facts.filter(f => /\d/.test(f[1]) && f[1].length <= 34 && !/ISBN|출간|발행|출판|가격|정가|쇄/i.test(f[0])).slice(0, 4);
+    const all = JSON.stringify(d);
+    const terms = getBookGlossaryList(book).filter(g => { const k = g.term.split(/[(/]/)[0].trim(); return k.length >= 2 && all.includes(k); }).slice(0, 6);
+    const quiz = (book.quizzes || []).filter(q => q.chapterId === ch.id);
+    const go = (k, cls, label) => k < 0 || k >= list.length ? '<span></span>' : `<button class="btn ${cls}" data-select-ch="${esc(list[k].id)}">${label}</button>`;
+    return `
+      <section class="card bv" id="chapter-top">
+        <div class="ch-head">
+          <div>
+            <div style="font-size:var(--fs-sm);color:var(--text-soft);">${esc([names[i].no, `${i + 1}/${list.length}`, ch.pages].filter(Boolean).join(' · '))}</div>
+            <h2>${esc(names[i].title)}</h2>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button class="btn ${isRead ? 'btn-primary' : ''}" data-toggle-read="${esc(ch.id)}">${isRead ? '✓ 읽음' : '읽음으로 표시'}</button>
+            ${sourceButtonHtml(book, book.chapters.indexOf(ch))}
+          </div>
+        </div>
+        <div class="bv-cols">
+          <div>
+            ${p.lead ? `<p class="bv-lead">${bvText(p.lead)}</p>` : ''}
+            ${p.rest ? `<p>${bvText(p.rest)}</p>` : ''}
+            ${nums.length ? `<div class="bv-grid" style="margin-top:16px;">${nums.map(f => `<div class="bv-num"><b>${bvText(f[1])}</b>${bvText(f[0])}</div>`).join('')}</div>` : ''}
+            ${(d.claims || []).length ? `<h3>핵심 주장</h3>${bvList(d.claims)}` : ''}
+            ${(d.subs || []).length ? `<h3>절별 핵심</h3>${d.subs.map(subHtml).join('')}` : ''}
+            ${(d.data || []).length ? `<h3>근거와 데이터</h3>${d.data.length > 6 ? bvList(d.data.slice(0, 5)) + bvFold(`나머지 ${d.data.length - 5}건 더 보기`, bvList(d.data.slice(5))) : bvList(d.data)}` : ''}
+            ${(d.cases || []).length ? `<h3>사례와 인물</h3>${bvCases(d.cases)}` : ''}
+            ${d.conclusion ? `<h3>결론</h3><p>${bvText(d.conclusion)}</p>` : ''}
+            ${(d.tips || []).length ? `<h3>시사점</h3>${bvList(d.tips)}` : ''}
+            ${facts.length ? `<h3>숫자와 사실</h3>${bvFold(`이 장의 사실 ${facts.length}건 모두 보기`, bvFacts(facts))}` : ''}
+          </div>
+          <aside>
+            ${quotes.length ? `<h3>기억할 문장</h3>${bvQuotes(quotes.slice(0, 2))}${quotes.length > 2 ? bvFold(`인용 ${quotes.length - 2}개 더 보기`, bvQuotes(quotes.slice(2))) : ''}` : ''}
+            ${terms.length ? `<h3>이 장의 용어</h3><dl>${terms.map(g => `<dt>${esc(g.term)}</dt><dd>${bvText(g.definition)}</dd>`).join('')}</dl>` : ''}
+            <h3>내 메모</h3>
+            ${!ch.detail && ch.applyQuestion ? `<p style="font-size:var(--fs-sm);">${esc(ch.applyQuestion)}</p>` : ''}
+            <textarea id="chapter-note" class="field" style="width:100%;" aria-label="이 장에 대한 내 메모" data-note-ch="${esc(ch.id)}" rows="4" placeholder="내 업무에 적용할 점을 적어 두세요">${esc(state.notes[ch.id] || '')}</textarea>
+            <div style="font-size:var(--fs-xs);color:var(--text-soft);" id="note-status">${noteStatusHtml()}</div>
+          </aside>
+        </div>
+        ${quiz.length ? `<h3>이 장의 퀴즈</h3><div class="stack">${quiz.map(q => renderQuizCard(q, book.quizzes.indexOf(q), null)).join('')}</div>` : ''}
+        <div class="ch-nav">
+          ${go(i - 1, '', '◀ 이전 장')}
+          ${i === list.length - 1 ? '<button class="btn btn-primary" data-book-tab="review">복습하기 ▶</button>' : go(i + 1, 'btn-primary', '다음 장 ▶')}
+        </div>
+      </section>`;
+  }
+
+  function renderUnifiedReview(book) {
+    const now = new Set(tabChapters(book).map(c => c.id));
+    const old = Object.keys(state.notes).filter(id => id.startsWith(book.id + '-') && !now.has(id) && String(state.notes[id]).trim());
+    const facts = book.looseFacts || [];
+    return `
+      ${(book.quizzes || []).length ? renderBookQuiz(book) : ''}
+      <div style="margin-top:22px;">${(book.memoryQuotes || []).length ? renderBookQuotes(book) : ''}</div>
+      <div style="margin-top:22px;">${renderBookGlossary(book)}</div>
+      ${facts.length || old.length ? `<section class="card bv" style="margin-top:22px;">
+        ${facts.length ? `<h2>책 전체의 숫자와 사실</h2><p>어느 장인지 분석에 적혀 있지 않은 사실입니다. 장이 정해진 사실은 각 장에 있습니다.</p>${bvFold(`사실 ${facts.length}건 보기`, bvFacts(facts))}` : ''}
+        ${old.length ? `<h2>이전 목차에서 쓴 메모</h2><p>책 분석이 바뀌어 목차에서 빠진 장의 메모입니다.</p>${old.map(id => `<blockquote style="white-space:pre-line;">${esc(state.notes[id])}</blockquote>`).join('')}` : ''}
+      </section>` : ''}`;
+  }
+
+  const unifiedTab = () => state.bookTab === 'overview' || state.bookTab === 'chapters' ? state.bookTab : 'review';   // 예전 값 quiz·quotes·glossary 도 복습
+
+  function renderUnifiedBody(book) {
+    const tab = unifiedTab(), list = tabChapters(book), names = chapterNames(list);
+    const cur = tab === 'chapters' ? (list.find(c => c.id === state.chapterByBook[book.id]) || list[0]).id : '';
+    return `
+      <div class="bv-find no-print">
+        <input id="book-find" class="field field-search" type="search" autocomplete="off" aria-label="이 책에서 찾기" placeholder="🔍 이 책에서 인물·사례·용어 찾기" />
+        <div id="book-hits" class="bv-hits" aria-live="polite"></div>
+      </div>
+      <div class="subtabs scroll-x no-print bv-nav">
+        <button class="bv-pin ${tab === 'overview' ? 'active' : ''}" data-book-tab="overview">전체<br>목차</button>
+        ${list.map((c, i) => `<button class="${c.id === cur ? 'active' : ''}" ${c.id === cur ? 'aria-current="true"' : ''} data-select-ch="${esc(c.id)}"><small>${esc(names[i].no || `${i + 1}/${list.length}`)}<b>${state.readChapters[c.id] ? '✓' : ''}</b></small><span>${esc(names[i].title)}</span></button>`).join('')}
+        <button class="bv-pin ${tab === 'review' ? 'active' : ''}" data-book-tab="review">복습</button>
+      </div>
+      <div class="tab-body">${tab === 'overview' ? renderUnifiedOverview(book) : tab === 'chapters' ? renderUnifiedChapter(book) : renderUnifiedReview(book)}</div>`;
+  }
+
+  /* 책 안 찾기 — 저장하지 않는다. 결과를 누르면 그 장을 열고 접힌 자리까지 펼친다 */
+  function detailTexts(d) {
+    return [d.title, d.lead, d.thesis, d.conclusion, ...['claims', 'data', 'cases', 'quotes', 'tips'].flatMap(k => d[k] || []),
+      ...(d.facts || []).map(f => f.slice(0, 2).join(' ')), ...(d.subs || []).flatMap(detailTexts)].filter(Boolean);
+  }
+  function handleBookInput(el) {
+    if (el.id !== 'book-find') return false;
+    const book = getBook(state.bookId), q = el.value.trim(), box = document.getElementById('book-hits');
+    if (q.length < 2) { box.innerHTML = ''; return true; }
+    const list = tabChapters(book), names = chapterNames(list), low = q.toLowerCase();
+    box.innerHTML = list.map((c, i) => {
+      const hit = [c.title, ...detailTexts(chapterDetail(c))].filter(t => t.toLowerCase().includes(low));
+      if (!hit.length) return '';
+      const t = hit[0].replace(/\n/g, ' '), at = t.toLowerCase().indexOf(low);
+      return `<button data-select-ch="${esc(c.id)}" data-find="${esc(q)}"><b>${esc([names[i].no, names[i].title].filter(Boolean).join(' '))}</b> · ${hit.length}곳<br>${esc((at > 40 ? '…' : '') + t.slice(Math.max(0, at - 40), at))}<mark>${esc(t.slice(at, at + q.length))}</mark>${esc(t.slice(at + q.length, at + 90))}</button>`;
+    }).join('') || '<p style="padding:8px 4px;margin:0;">이 책의 분석에는 찾는 말이 없습니다.</p>';
+    return true;
+  }
+  function revealFound(q) {
+    const low = q.toLowerCase();
+    const el = [...document.querySelectorAll('#chapter-top :is(p,li,b,td,blockquote,summary,h2,dd,.bv-case)')].filter(x => x.textContent.toLowerCase().includes(low)).find(x => ![...x.children].some(c => c.textContent.toLowerCase().includes(low) && /^(LI|UL|P)$/.test(c.tagName)));
+    if (!el) return;
+    for (let p = el.closest('details'); p; p = p.parentElement.closest('details')) p.open = true;
+    el.classList.add('bv-found');
+    el.scrollIntoView({ block: 'center' });
+  }
+  /* 읽음·퀴즈를 눌러 다시 그려도 펼쳐 둔 자리는 그대로 둔다 */
+  function renderKeepOpen() {
+    const open = [...document.querySelectorAll('.tab-body details')].map(d => d.open);
+    render();
+    document.querySelectorAll('.tab-body details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
+  }
+
   function renderBookView() {
     const book = getBook(state.bookId);
     if (!book) return '<div class="card">도서 데이터가 없습니다.</div>';
@@ -620,8 +856,10 @@ const Hub = (() => {
     const pct = m.totalCh ? Math.round((m.readCh / m.totalCh) * 100) : 0;
 
     const glossaryCnt = getBookGlossaryList(book).length;
-    let tabBody = '';
-    if (state.bookTab === 'overview') tabBody = renderBookOverview(book);
+    let tabBody = '';   // 아래 다섯 탭은 성경만 쓴다(D-022)
+    if (!isClassicBook(book)) tabBody = '';
+    else if (state.bookTab === 'review') tabBody = renderBookQuiz(book);
+    else if (state.bookTab === 'overview') tabBody = renderBookOverview(book);
     else if (state.bookTab === 'chapters') tabBody = renderBookChapters(book);
     else if (state.bookTab === 'quiz') tabBody = renderBookQuiz(book);
     else if (state.bookTab === 'quotes') tabBody = renderBookQuotes(book);
@@ -651,7 +889,7 @@ const Hub = (() => {
       </section>
 
       <div class="book-layout" id="book-layout">
-      <div class="subtabs scroll-x no-print">
+      ${!isClassicBook(book) ? renderUnifiedBody(book) : `<div class="subtabs scroll-x no-print">
         <button class="subtab ${state.bookTab === 'overview' ? 'active' : ''}" data-book-tab="overview">① 한눈에 보기</button>
         <button class="subtab ${state.bookTab === 'chapters' ? 'active' : ''}" data-book-tab="chapters">② 목차별 학습 (${m.readCh}/${m.totalCh})</button>
         <button class="subtab ${state.bookTab === 'quiz' ? 'active' : ''}" data-book-tab="quiz">③ 퀴즈 & 오답노트 (${m.correctQ}/${m.totalQ})</button>
@@ -660,7 +898,7 @@ const Hub = (() => {
       </div>
 
 
-      <div class="tab-body">${tabBody}</div>
+      <div class="tab-body">${tabBody}</div>`}
       </div>
     `;
   }
@@ -670,20 +908,23 @@ const Hub = (() => {
     if (t.dataset.glossaryFilter) { uiSearch.glossaryFilter = t.dataset.glossaryFilter; render(); return true; }
     if (t.dataset.bookTab) { state.bookTab = t.dataset.bookTab; state.selectedConcept = null; saveState(); render(); backToStart('book-layout'); return true; }
     if (t.dataset.selectIdea) { state.selectedIdeaId = t.dataset.selectIdea; render(); return true; }
-    if (t.dataset.selectCh) { state.chapterByBook[state.bookId] = t.dataset.selectCh; state.selectedConcept = null; saveState(); render(); backToStart('chapter-top'); return true; }
+    if (t.dataset.selectCh) {
+      state.bookTab = 'chapters'; state.chapterByBook[state.bookId] = t.dataset.selectCh; state.selectedConcept = null;
+      saveState(); render(); backToStart('book-layout'); if (t.dataset.find) revealFound(t.dataset.find); return true;
+    }
     if (t.dataset.jumpChapter) {
       state.bookTab = 'chapters'; state.chapterByBook[state.bookId] = t.dataset.jumpChapter; state.selectedConcept = null;
       saveState(); render(); window.scrollTo(0, 0); return true;
     }
     if (t.dataset.toggleRead) {
       const id = t.dataset.toggleRead; state.readChapters[id] = !state.readChapters[id];
-      saveState(); render(); showToast(state.readChapters[id] ? '이 장을 읽음 완료로 표시했습니다 ✓' : '읽음 표시를 해제했습니다.'); return true;
+      saveState(); renderKeepOpen(); showToast(state.readChapters[id] ? '이 장을 읽음 완료로 표시했습니다 ✓' : '읽음 표시를 해제했습니다.'); return true;
     }
     if ('selectConcept' in t.dataset) {
       const cp = t.dataset.selectConcept;
       state.selectedConcept = state.selectedConcept === cp ? null : (cp || null); render(); return true;
     }
-    if (t.dataset.quizId) { state.quizAnswers[t.dataset.quizId] = Number(t.dataset.optIdx); saveState(); render(); return true; }
+    if (t.dataset.quizId) { state.quizAnswers[t.dataset.quizId] = Number(t.dataset.optIdx); saveState(); renderKeepOpen(); return true; }
     if (t.dataset.quizFilter) { state.quizFilter = t.dataset.quizFilter; render(); return true; }
     if (t.dataset.retryWrong) {
       const book = getBook(t.dataset.retryWrong);
@@ -782,6 +1023,7 @@ const Hub = (() => {
   });
   view.addEventListener('input', e => {
     if (!onBookScreen()) return;
+    if (handleBookInput(e.target)) return;
     if (e.target.id === 'glossary-search') {
       uiSearch.glossaryQ = e.target.value;
       updateGlossaryListPartial();
