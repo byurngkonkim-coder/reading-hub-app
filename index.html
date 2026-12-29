@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" class="curtain">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,6 +20,9 @@
   .nav { display:flex; gap:8px; margin:12px 0; }
   .nav .btn { flex:1; }
   .toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
+  /* 커튼 메뉴: 내려 읽으면 접히고 위로 조금 올리면 글 위로 내려온다 (menu-up 은 book.js 가 켜고 끈다) */
+  .bv-bar, .book-layout > .subtabs { transition: transform .2s ease-out; }
+  .menu-up .bv-bar, .menu-up .book-layout > .subtabs { transform: translateY(-100%); }
   /* 허브의 가로 화면 메뉴 띠 자리는 앱에 없다 */
   @media (min-width: 560px) and (max-height: 500px) { body { padding-left:0; } }
 </style>

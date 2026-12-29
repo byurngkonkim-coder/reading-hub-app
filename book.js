@@ -33,7 +33,7 @@ const Hub = (() => {
   }
   const getBook = () => book;
   const isBookLoaded = () => true;
-  const render = () => { document.getElementById('view').innerHTML = renderBookView(book); revealActive(); };
+  const render = () => { document.getElementById('view').innerHTML = renderBookView(book); revealActive(); curtain(); };
   const onBookScreen = () => Boolean(book && document.querySelector('#view .book-head'));
 
   /* 이 장의 원문으로 가는 버튼. 위치를 추정했거나 못 찾은 장은 그렇게 알린다 */
@@ -478,6 +478,7 @@ const Hub = (() => {
   let flowAt = '', flowTimer = 0, flowWatched = false;
   const flowSection = id => [...document.querySelectorAll('.bv-flow [data-flow-ch]')].find(s => s.dataset.flowCh === id);
   function flowBarBottom() {
+    if (document.documentElement.classList.contains('curtain')) return 0;   // 폰 앱: 읽는 동안 메뉴가 접혀 있다
     const bar = document.querySelector('.bv-bar');
     return (parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight;
   }
@@ -1187,6 +1188,37 @@ const Hub = (() => {
       if (st) st.textContent = '✓ 방금 폰에 저장됨 · ' + backupLabel();
     }
   });
+
+  /* 커튼 메뉴 — 위쪽 고정 메뉴를 내려 읽을 때 접고, 손으로 위로 조금 올리면 글 위에 내린다. 메뉴 자리는 그대로라 글이 밀리지 않는다.
+     장 바로 가기·찾기처럼 프로그램이 옮긴 스크롤(byHand 아님)에서는 접어 두어 제목을 가리지 않는다 */
+  const page = document.documentElement;
+  let menuY = 0, pageW = innerWidth, byHand = false, onMenu = false;
+  const menuBar = () => view.querySelector('.bv-bar, .book-layout > .subtabs');
+  const pageY = () => Math.max(0, Math.min(window.scrollY, page.scrollHeight - innerHeight));   // 맨 위·맨 아래에서 튕긴 만큼은 뺀다
+  function curtain() {
+    const bar = menuBar(), y = pageY(), d = y - menuY, up = page.classList.contains('menu-up');
+    const past = bar && getComputedStyle(bar).position === 'sticky' && bar.nextElementSibling.getBoundingClientRect().top <= 0;   // 메뉴의 원래 자리를 지나 내려왔나
+    if (!past) { page.classList.remove('menu-up'); menuY = y; return; }
+    if (onMenu || bar.querySelector(':focus-visible')) { menuY = y; return; }   // 메뉴를 쓰는 동안
+    if (!byHand) {
+      if (Math.abs(d) > 2 && !document.activeElement.matches('textarea, input')) page.classList.add('menu-up');   // 메모를 쓰는 동안에는 그대로
+      menuY = y; return;
+    }
+    if (up ? d > 0 : d < 0) menuY = y;   // 가던 쪽으로 더 갔다
+    else if (Math.abs(d) > 12) { page.classList.toggle('menu-up', !up); menuY = y; }
+  }
+  const hand = on => () => { byHand = on; };
+  addEventListener('scroll', curtain, { passive: true });
+  addEventListener('touchmove', hand(true), { passive: true });
+  addEventListener('wheel', hand(true), { passive: true });
+  addEventListener('keydown', e => { if (!e.target.matches('textarea, input, select')) byHand = true; });
+  addEventListener('click', hand(false), true);
+  addEventListener('hashchange', hand(false));
+  addEventListener('touchstart', e => { onMenu = Boolean(menuBar()?.contains(e.target)); }, { passive: true });
+  for (const end of ['touchend', 'touchcancel']) addEventListener(end, () => { onMenu = false; });
+  view.addEventListener('focusin', e => { if (menuBar()?.contains(e.target) && e.target.matches(':focus-visible')) page.classList.remove('menu-up'); });
+  // 주소창이 접히고 펴지거나 폰을 돌려 화면 크기가 바뀐 것은 손으로 올린 것이 아니다
+  addEventListener('resize', () => { if (innerWidth !== pageW) { pageW = innerWidth; byHand = false; } menuY = pageY(); curtain(); });
 
   return {
     open,
