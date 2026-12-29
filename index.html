@@ -112,7 +112,7 @@ function backupLabel() {
 }
 function showBackup() {
   $('backup').textContent = backupLabel();
-  const st = $('note-status'); if (st) st.textContent = '폰에 자동 저장 · ' + backupLabel();
+  document.querySelectorAll('.note-status').forEach(st => { st.textContent = '폰에 자동 저장 · ' + backupLabel(); });
 }
 const later = () => { clearTimeout(timer); timer = setTimeout(() => { timer = 0; backup().then(e => e && say(e)); }, 5000); };
 
