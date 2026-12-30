@@ -787,15 +787,19 @@ const Hub = (() => {
       r.todo ? `<h3>실천 점검표</h3>${bvList(r.todo)}` : '',
     ].join('');
   }
-  function readChapterHtml(r) {
-    return [
-      readNote,
-      `<p class="bv-lead">${bvText(r.claim)}</p><p>${bvText(r.why)}</p>`,
+  const readBodyHtml = r => [
+      `<p>${bvText(r.why)}</p>`,
       r.cases.length ? `<h3>기억할 사례</h3>${bvCases(r.cases)}` : '',
       r.quote ? `<h3>원문 한 문장</h3>${readQuote(r.quote)}` : '',
       r.ask ? `<p class="bv-ask"><b>스스로 답해 보기</b>${bvText(r.ask)}</p>` : '',
+      (r.more || []).length ? bvFold(`핵심 사례·숫자 더 보기 (${r.more.length})`, bvCases(r.more)) : '',
+      (r.versus || []).length ? `<h3>비교</h3><table>${r.versus.map(([a, b]) => `<tr><td>${bvText(a)}</td><td>→ ${bvText(b)}</td></tr>`).join('')}</table>` : '',
     ].join('');
-  }
+  /* 절이 여럿인 장(깊은 읽기)은 절마다 접어 두고 주장만 먼저 보인다 */
+  const readChapterHtml = (r, added) => (added ? readNote.replace('「자세히」와 ', '') : readNote) + (r.sections
+    ? r.sections.map(s => bvFold(bvText(s.title), readBodyHtml(s), bvText(s.claim))).join('')
+    : `<p class="bv-lead">${bvText(r.claim)}</p>${readBodyHtml(r)}`);
+  const readTexts = r => (r.sections || [r]).flatMap(s => [s.title, s.claim, s.why, ...s.cases, s.quote, s.ask, ...(s.more || []), ...(s.versus || []).map(v => v.join(' → '))]);
 
   /* 두 갈래 읽기(D-030) — 읽기 층이 있는 책은 「5분 읽기 · 분석 읽기(장을 이어 붙임) · 복습」. 없는 책은 D-022 화면 그대로 */
   const hasFlow = book => Boolean(book.reading) && !isClassicBook(book);
@@ -898,13 +902,13 @@ const Hub = (() => {
       <section class="card bv" data-flow-ch="${esc(ch.id)}">
         <div style="font-size:var(--fs-sm);color:var(--text-soft);">${esc([names[i].no, `${i + 1}/${list.length}`, ch.pages].filter(Boolean).join(' · '))}</div>
         <h2>${esc(names[i].title)}</h2>
-        ${ch.read ? readChapterHtml(ch.read) : (p.lead ? `<p class="bv-lead">${bvText(p.lead)}</p>` : '') + (p.rest ? `<p>${bvText(p.rest)}</p>` : '') || bvList((d.claims || []).slice(0, 3))}
+        ${ch.read ? readChapterHtml(ch.read, ch.added) : (p.lead ? `<p class="bv-lead">${bvText(p.lead)}</p>` : '') + (p.rest ? `<p>${bvText(p.rest)}</p>` : '') || bvList((d.claims || []).slice(0, 3))}
         <div class="bv-act">
           <button class="btn ${isRead ? 'btn-primary' : ''}" data-toggle-read="${esc(ch.id)}">${isRead ? '✓ 읽음' : '읽음으로 표시'}</button>
           ${sourceButtonHtml(book, book.chapters.indexOf(ch))}
         </div>
         ${bvFold('내 메모', memo).replace('<details>', String(state.notes[ch.id] || '').trim() ? '<details open>' : '<details>')}
-        ${bvFold('자세히 — 분석 내용 전부', full)}
+        ${ch.added ? '' : bvFold('자세히 — 분석 내용 전부', full)}
         ${quiz.length ? bvFold(`이 장의 퀴즈 ${quiz.length}문항`, `<div class="stack">${quiz.map(q => renderQuizCard(q, book.quizzes.indexOf(q), null)).join('')}</div>`) : ''}
         ${i === list.length - 1 ? '<p style="margin:18px 0 0;"><button class="btn btn-primary" data-book-tab="review">복습하기 ▶</button></p>' : ''}
       </section>`;
@@ -1005,7 +1009,7 @@ const Hub = (() => {
     const g = book.glance;
     box.innerHTML = (g ? row('data-book-tab="glance"', '한눈에 보기', [g.one, ...g.notes.flatMap(x => x.slice(1, 4)), ...g.ideas.flatMap(x => x.slice(1, 4)), ...g.steps.flatMap(x => x.slice(0, 2)), ...g.chapters.flatMap(x => x.slice(1))]) : '') + list.map((c, i) => {
       const r = c.read;
-      return row(`data-select-ch="${esc(c.id)}"`, [names[i].no, names[i].title].filter(Boolean).join(' '), [c.title, ...(r ? [r.claim, r.why, ...r.cases, r.quote, r.ask] : []), ...detailTexts(chapterDetail(c))]);
+      return row(`data-select-ch="${esc(c.id)}"`, [names[i].no, names[i].title].filter(Boolean).join(' '), [c.title, ...(r ? readTexts(r) : []), ...detailTexts(chapterDetail(c))]);
     }).join('') || '<p style="padding:8px 4px;margin:0;">이 책의 분석에는 찾는 말이 없습니다.</p>';
     return true;
   }
