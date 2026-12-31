@@ -30,6 +30,21 @@
   .jump { position:sticky; top:0; z-index:5; margin:8px calc(var(--gutter) * -1) 4px; padding:6px var(--gutter); background:var(--bg); border-bottom:1px solid var(--line); }
   .jump .btn { min-width:44px; padding-inline:8px; }
   .letter { margin:16px 0 8px; font-size:var(--fs-md); color:var(--primary); scroll-margin-top:72px; }
+  /* 인터랙티브 북: 한 줄 목록과 책 화면(남는 화면을 모두 쓴다) */
+  .tabs { display:flex; gap:8px; margin-bottom:12px; }
+  .tabs .btn { flex:1 1 0; justify-content:center; padding-inline:6px; }
+  .ib-list { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; }
+  .ib-row { display:block; width:100%; min-height:48px; padding:8px 14px; border:0; border-top:1px solid var(--line); background:none; color:inherit; font:inherit; text-align:left; overflow-wrap:anywhere; }
+  .ib-row b, .ib-row .soft { display:block; line-height:1.4; }
+  .ib-row:first-child { border-top:0; }
+  .ib-who { margin:0; padding:5px 14px; font-size:var(--fs-sm); line-height:1.5; background:var(--primary-soft); }
+  .ib-row:active { background:var(--primary-soft); }
+  body.reading { display:flex; flex-direction:column; height:100dvh; padding:0; overflow:hidden; }
+  body.reading main { flex:1; display:flex; flex-direction:column; width:100%; max-width:none; min-height:0; padding:0; }
+  body.reading #view { flex:1; min-height:0; }
+  body.reading #backup, body.reading #sync, body.reading #msg:empty { display:none; }
+  body.reading #msg { margin:8px var(--gutter); }
+  .ib-frame { display:block; width:100%; height:100%; border:0; background:#fff; }
   /* 허브의 가로 화면 메뉴 띠 자리는 앱에 없다 */
   @media (min-width: 560px) and (max-height: 500px) { body { padding-left:0; } }
 </style>
@@ -204,6 +219,7 @@ async function sync() {
     }
     await save('packNames', man.packs.map(p => p.name));
     await save('shelves', man.shelves || null);
+    await save('interactive', man.interactive || null);
     await openBooks();
     let note = n ? `${books.length}권을 저장했습니다. 이제 인터넷 없이도 열립니다.` : '이미 최신입니다.';
     say(note + ' 학습 기록 확인 중…');
@@ -216,13 +232,97 @@ async function sync() {
 }
 
 // ── 화면 ──
-const show = (html, route) => { $('view').innerHTML = html; $('back').hidden = route === '#'; scrollTo(0, 0); };
+const show = (html, route) => { $('view').innerHTML = html; $('back').hidden = route === '#'; document.body.classList.toggle('reading', route === 'ib'); scrollTo(0, 0); };
 async function openBooks() {
   books = [];
   for (const n of (await load('packNames')) || []) books.push(...JSON.parse(await load('pack:' + n)));
   shelves = await load('shelves');
+  const got = await load('interactive'); if (got) Object.assign(ib, got);
   await render();
 }
+
+// ── 인터랙티브 북(노트북LM HTML): 주제별 · 저자별 · 제목별 목록 ──
+// 목록은 「업데이트」 때 받고, 책은 처음 열 때 받아 폰에 둔다. 그 뒤로는 인터넷 없이도 열린다.
+const ib = { topics: [], items: [], mode: 'topic', q: '', y: 0 }, IB_MODES = { topic: '주제별', author: '저자별', title: '제목별' };
+try { const m = localStorage.getItem('ib_mode'); if (IB_MODES[m]) ib.mode = m; } catch (e) {}
+const tabs = now => `<div class="tabs">${[['', '학습 책', books.length], ['ib', '인터랙티브 북', ib.items.length]].map(([go, t, n]) =>
+  `<button class="btn ${go === now ? 'btn-primary' : ''}" data-go="${go}" aria-pressed="${go === now}">${t} ${n}</button>`).join('')}</div>`;
+
+/* [{jump: 바로 가기 단추, name: 묶음 이름, items}] */
+function ibGroups() {
+  const words = ib.q.split(/\s+/).map(plain).filter(Boolean), groups = new Map();
+  const add = (key, name, jump, i) => { if (!groups.has(key)) groups.set(key, { jump, name, items: [] }); groups.get(key).items.push(i); };
+  for (const i of ib.items.filter(i => { const t = plain([i.title, i.author, i.topic, i.file].join(' ')); return words.every(w => t.includes(w)); })) {
+    if (ib.mode === 'topic') add(i.topic, i.topic, i.topic, i);
+    else if (ib.mode === 'title') add(letterOf(i.title), letterOf(i.title), letterOf(i.title), i);
+    else for (const who of (i.author || '저자 미상').split(/\s*[,·]\s*/)) {   // 저자가 둘이면 두 사람 모두에 넣는다
+      const name = who.replace(/\s*외\s*\d*$/, '').trim();
+      if (plain(name)) add(plain(name), name, letterOf(name), i);
+    }
+  }
+  const at = g => (ib.mode === 'topic' ? ib.topics : LETTERS).indexOf(g.jump);
+  return [...groups.values()].sort((a, b) => at(a) - at(b) || byText(a.name, b.name));
+}
+async function fillInteractive() {
+  const saved = new Set(await kv('readonly', s => s.getAllKeys())), groups = ibGroups();
+  if (!$('ib-list')) return;
+  const jumps = [...new Set(groups.map(g => g.jump))], titles = {};
+  ib.items.forEach(i => { const k = plain(i.title); titles[k] = (titles[k] || 0) + 1; });
+  $('jump').innerHTML = '<button class="btn" data-jump="" aria-label="맨 위 찾기로">🔍</button>' + jumps.map(j => `<button class="btn" data-jump="${esc(j)}">${esc(j)}</button>`).join('');
+  $('count').textContent = `${new Set(groups.flatMap(g => g.items)).size}개`;
+  const head = (j, n) => `<h2 class="letter" data-letter="${esc(j)}">${esc(j)}${n ? ` <span class="soft">${n}</span>` : ''}</h2>`, author = ib.mode === 'author';
+  $('ib-list').innerHTML = jumps.map(j => head(j, author ? 0 : groups.find(g => g.jump === j).items.length) + '<div class="ib-list">' + groups.filter(g => g.jump === j).map(g => {
+    return `${author ? `<h3 class="ib-who">${esc(g.name)} <span class="soft">${g.items.length}</span></h3>` : ''}${g.items.sort((a, b) => byText(a.title, b.title)).map(i =>
+      `<button class="ib-row" data-go="ib/${esc(encodeURIComponent(i.file))}"><b>${esc(i.title)}</b><span class="soft">${[author ? '' : i.author || '저자 미상', ib.mode === 'topic' ? '' : i.topic,
+        titles[plain(i.title)] > 1 ? '파일: ' + i.file : '', saved.has('ib:' + i.file) ? '폰에 저장됨' : ''].filter(Boolean).map(esc).join(' · ')}</span></button>`).join('')}`;
+  }).join('') + '</div>').join('') || '<div class="card">맞는 책이 없습니다. 제목이나 저자의 일부만 넣어 보세요.</div>';
+}
+async function renderInteractive(file) {
+  if (file) return openInteractive(decodeURIComponent(file));
+  if (!ib.items.length) return show(tabs('ib') + '<div class="card">아직 받은 목록이 없습니다. 「업데이트」를 눌러 주세요.</div>', '#');
+  show(`${tabs('ib')}<div class="find"><input id="ib-q" class="field" type="search" value="${esc(ib.q)}" placeholder="제목·저자·주제 찾기" aria-label="제목·저자·주제 찾기" autocomplete="off"></div>
+    <div class="tabs" style="margin:8px 0 0">${Object.entries(IB_MODES).map(([m, t]) => `<button class="btn ${m === ib.mode ? 'btn-primary' : ''}" data-ib-mode="${m}" aria-pressed="${m === ib.mode}">${t}</button>`).join('')}</div>
+    <div id="jump" class="jump scroll-x"></div><p id="count" class="soft" role="status"></p><div id="list"><div id="ib-list"></div></div>`, '#');
+  const y = ib.y;
+  await fillInteractive();
+  scrollTo(0, y);
+}
+/* 책 HTML 은 따로 가둔 틀에서 연다: 이 앱의 구글 로그인과 학습 기록에 손대지 못한다.
+   가둔 틀에는 브라우저 저장소가 없어, 책이 쓰는 저장소를 흉내 내고 내용은 앱이 폰에 저장한다. */
+const ibStore = data => `<script>(() => {
+  const d = Object.assign(Object.create(null), ${JSON.stringify(data).replace(/</g, '\\u003c')}), put = () => parent.postMessage({ ibStore: { ...d } }, '*');
+  Object.defineProperty(window, 'localStorage', { value: { getItem: k => k in d ? d[k] : null, setItem(k, v) { d[k] = String(v); put(); },
+    removeItem(k) { delete d[k]; put(); }, clear() { for (const k in d) delete d[k]; put(); }, key: n => Object.keys(d)[n] ?? null, get length() { return Object.keys(d).length; } } });
+})()<\/script>`;
+async function openInteractive(file) {
+  const it = ib.items.find(i => i.file === file), here = location.hash;
+  if (!it) return show('<div class="card">목록에 없는 책입니다.</div>', 'ib');
+  show('', 'ib');
+  let got = await load('ib:' + file);
+  if (got?.v !== it.v && (navigator.onLine || !got)) {
+    try { say('책 받는 중…'); await signIn(); got = { v: it.v, html: await gunzip(await download(file + '.gz')) }; await save('ib:' + file, got); say(''); }
+    catch (e) { say(got ? '' : '⚠️ ' + (navigator.onLine ? e.message : '이 책은 아직 받지 않았습니다. 인터넷에 연결한 뒤 다시 열어 주세요.')); }
+  }
+  const store = (await load('ibs:' + file)) || {};
+  if (!got || location.hash !== here) return;
+  const f = document.createElement('iframe');
+  f.className = 'ib-frame'; f.title = it.title; f.dataset.file = file;
+  f.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-forms allow-downloads');
+  f.srcdoc = got.html.replace(/<head[^>]*>|$/i, m => m + ibStore(store));
+  $('view').replaceChildren(f);
+}
+addEventListener('message', e => {
+  const f = document.querySelector('.ib-frame');
+  if (f && e.source === f.contentWindow && e.data?.ibStore) save('ibs:' + f.dataset.file, e.data.ibStore);
+});
+$('view').addEventListener('input', e => { if (e.target.id === 'ib-q') { ib.q = e.target.value; fillInteractive(); } });
+$('view').addEventListener('click', e => {
+  const m = e.target.closest('[data-ib-mode]')?.dataset.ibMode;
+  if (!m) return;
+  ib.mode = m; ib.y = 0;
+  try { localStorage.setItem('ib_mode', m); } catch (err) {}
+  renderInteractive('');
+});
 
 // ── 책 목록: 찾기 · 주제 · 정렬 ──
 const SORTS = { title: '제목순', author: '저자순', recent: '최근 스캔한 순' }, SORT_KEY = 'hub_list_sort';
@@ -260,7 +360,7 @@ function openList() {
   const names = (shelves?.names || []).filter(count);
   if (!names.includes(find.shelf)) find.shelf = '';
   const opt = (v, t, now) => `<option value="${esc(v)}" ${v === now ? 'selected' : ''}>${esc(t)}</option>`;
-  show(`<div class="find"><input id="q" class="field" type="search" value="${esc(find.q)}" placeholder="책 제목이나 저자 찾기" aria-label="책 제목이나 저자 찾기" autocomplete="off">
+  show(`${tabs('')}<div class="find"><input id="q" class="field" type="search" value="${esc(find.q)}" placeholder="책 제목이나 저자 찾기" aria-label="책 제목이나 저자 찾기" autocomplete="off">
     ${names.length ? `<select id="shelf" class="field" aria-label="주제">${opt('', '모든 주제', find.shelf)}${names.map(n => opt(n, `${n} (${count(n)})`, find.shelf)).join('')}</select>` : ''}
     <select id="sort" class="field" aria-label="정렬">${Object.entries(SORTS).map(([v, t]) => opt(v, t, find.sort)).join('')}</select></div>
     <div id="jump" class="jump scroll-x"></div><p id="count" class="soft" role="status"></p><div id="list"></div>`, '#');
@@ -277,9 +377,10 @@ $('view').addEventListener('click', e => {
   const t = e.target.closest('[data-jump]');
   if (!t) return;
   if (t.dataset.jump) document.querySelector(`[data-letter="${t.dataset.jump}"]`).scrollIntoView();
-  else { scrollTo(0, 0); $('q').focus(); }
+  else { scrollTo(0, 0); document.querySelector('.find input').focus(); }
 });
 async function render() {
+  if (/^#ib(\/|$)/.test(location.hash)) return renderInteractive(location.hash.slice(4));
   const [b, c, at] = location.hash.slice(1).split('/').map(x => x === '' ? undefined : Number(x));
   const book = books[b], ch = book?.chapters[c];
   if (!book) return books.length ? openList()
@@ -294,7 +395,7 @@ async function render() {
   const nav = `<div class="nav"><button class="btn" data-go="${b}/${c}/${Math.max(0, at - PAGE)}" ${at ? '' : 'disabled'}>← 이전</button><button class="btn" data-go="${b}/${c}/${at + PAGE}" ${at + PAGE < src.length ? '' : 'disabled'}>다음 →</button></div>`;
   show(`<h2>${esc(ch.no)} ${esc(ch.title)}</h2><p class="soft">원문 ${esc(page)} ${Math.round(at / src.length * 100)}% 지점${s?.est ? ' · 추정 위치라 앞뒤로 어긋날 수 있습니다' : ''}</p>${nav}<div class="card src">${esc(src.slice(at, at + PAGE).replace(/\r/g, ''))}</div>${nav}`, 'src');
 }
-document.addEventListener('click', e => { const t = e.target.closest('[data-go]'); if (!t) return; if ($('list')) find.y = scrollY; location.hash = t.dataset.go; });
+document.addEventListener('click', e => { const t = e.target.closest('[data-go]'); if (!t) return; if ($('list')) (location.hash === '#ib' ? ib : find).y = scrollY; location.hash = t.dataset.go; });
 $('back').onclick = () => history.back();
 $('sync').onclick = sync;
 addEventListener('hashchange', () => { say(''); render(); });
