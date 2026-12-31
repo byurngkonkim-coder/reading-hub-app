@@ -16,6 +16,7 @@
   header h1 { font-size:var(--fs-md); margin:0; flex:1; }
   main { max-width:1100px; margin:0 auto; padding:12px var(--gutter) 32px; }
   .soft { color:var(--text-soft); font-size:var(--fs-sm); }
+  #back[hidden] { display:none; }   /* .btn 의 display 가 hidden 을 덮지 않게 */
   .row { display:block; width:100%; text-align:left; margin-bottom:8px; }
   .src { white-space:pre-wrap; }
   .nav { display:flex; gap:8px; margin:12px 0; }
@@ -305,6 +306,49 @@ const ibStore = data => `<script>(() => {
   Object.defineProperty(window, 'localStorage', { value: { getItem: k => k in d ? d[k] : null, setItem(k, v) { d[k] = String(v); put(); },
     removeItem(k) { delete d[k]; put(); }, clear() { for (const k in d) delete d[k]; put(); }, key: n => Object.keys(d)[n] ?? null, get length() { return Object.keys(d).length; } } });
 })()<\/script>`;
+/* 뒤로 가기: 책 안의 단추를 누르면 방문 기록을 한 칸 쌓고, 뒤로 가면 누르기 전 화면과 읽던 자리로 되돌린다.
+   책의 코드가 스스로 따라오도록, 앞서 골랐던 단추(장·분류)나 펼친 단추를 대신 눌러서 되돌린다. */
+const ibBack = `<script>(() => {
+  const PRESS = 'button, [role=tab], [onclick], summary', steps = [], all = () => [...document.querySelectorAll(PRESS)];
+  const on = e => ['selected', 'pressed', 'current'].some(a => /^(true|page|step|location)$/.test(e.getAttribute('aria-' + a))) || /(^| )(is-)?(active|selected|current)( |$)/.test(e.getAttribute('class') || '');
+  const opened = e => Boolean(e) && (e.getAttribute('aria-expanded') === 'true' || (e.matches('summary') && e.parentElement.open));
+  const key = e => ({ e, text: e.textContent.trim() }), find = k => k.e.isConnected ? k.e : all().find(e => e.tagName === k.e.tagName && e.textContent.trim() === k.text);
+  let hold = 0;
+  history.scrollRestoration = 'manual';
+  const push = s => {
+    const top = steps[steps.length - 1];
+    if (top?.el && opened(find(top.el)) === top.open) return void (steps[steps.length - 1] = s);   // 펼쳤던 목차가 이미 닫혔으면 그 칸을 이어 쓴다
+    steps.push(s); history.pushState({ step: steps.length }, '');
+  };
+  addEventListener('click', e => {
+    const b = e.isTrusted && e.target.closest?.(PRESS);
+    if (!b) return;
+    clearInterval(hold);
+    const y = scrollY, was = all().filter(x => x !== b && on(x)).map(key), el = key(b), open = opened(b);
+    was.sort((p, q) => p.e.matches('[role=tab]') - q.e.matches('[role=tab]'));   // 분류를 먼저, 장을 나중에 되돌린다
+    setTimeout(() => {
+      const lost = was.filter(k => { const x = find(k); return !x || !on(x); });   // 분류를 바꾸면 앞서 보던 장의 단추가 사라지기도 한다
+      if (lost.some(find)) push({ y, lost });
+      else if (opened(find(el)) !== open) push({ y, el, open });
+      else setTimeout(() => { if (Math.abs(scrollY - y) > 300) push({ y }); }, 600);   // 다른 자리로 건너뛰는 단추
+    }, 30);
+  }, true);
+  addEventListener('popstate', e => {
+    const n = e.state?.step || 0;
+    let s, moved = false;
+    while (steps.length > n) {
+      s = steps.pop();
+      if (s.el && opened(find(s.el)) === s.open) continue;   // 손으로 이미 되돌렸다
+      for (const k of s.lost || (s.el ? [s.el] : [])) { const x = find(k); if (x && !(s.lost && on(x))) x.click(); }
+      moved = true;
+    }
+    if (!s) return;
+    if (!moved) return history.back();
+    const until = Date.now() + 700, put = () => { scrollTo({ top: s.y, behavior: 'instant' }); if (Date.now() > until) clearInterval(hold); };
+    clearInterval(hold); put(); hold = setInterval(put, 50);   // 책이 장을 바꾸며 맨 위로 올리는 것보다 나중에 맞춘다
+  });
+  for (const t of ['touchstart', 'wheel']) addEventListener(t, () => clearInterval(hold), { passive: true });
+})()<\/script>`;
 async function openInteractive(file) {
   const it = ib.items.find(i => i.file === file), here = location.hash;
   if (!it) return show('<div class="card">목록에 없는 책입니다.</div>', 'ib');
@@ -319,19 +363,22 @@ async function openInteractive(file) {
   const f = document.createElement('iframe');
   f.className = 'ib-frame'; f.title = it.title; f.dataset.file = file;
   f.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-forms allow-downloads');
-  f.srcdoc = got.html.replace(/<head[^>]*>|$/i, m => m + ibStore(store));
+  f.srcdoc = got.html.replace(/<head[^>]*>|$/i, m => m + ibStore(store) + ibBack);
   $('view').replaceChildren(f);
 }
 addEventListener('message', e => {
   const f = document.querySelector('.ib-frame');
   if (f && e.source === f.contentWindow && e.data?.ibStore) save('ibs:' + f.dataset.file, e.data.ibStore);
 });
-$('view').addEventListener('input', e => { if (e.target.id === 'ib-q') { ib.q = e.target.value; fillInteractive(); } });
+$('view').addEventListener('input', e => { if (e.target.id === 'ib-q') { const v = e.target.value; !ib.q && v ? step(() => { ib.q = v; }) : ib.q = v; fillInteractive(); } });
 $('view').addEventListener('click', e => {
   const m = e.target.closest('[data-ib-mode]')?.dataset.ibMode;
   if (!m) return;
-  ib.mode = m; ib.y = 0;
+  if (m === ib.mode) return;
   try { localStorage.setItem('ib_mode', m); } catch (err) {}
+  history.replaceState(snap(), '');
+  ib.mode = m; ib.y = 0;
+  history.pushState(null, '');
   renderInteractive('');
 });
 
@@ -379,24 +426,42 @@ function openList() {
   scrollTo(0, find.y);
 }
 $('view').addEventListener('input', e => {
-  const id = e.target.id;
-  if (id === 'q') find.q = e.target.value; else if (id === 'shelf') find.shelf = e.target.value; else if (id === 'sort') find.sort = e.target.value; else return;
+  const id = e.target.id, v = e.target.value;
+  if (id === 'q') !find.q && v ? step(() => { find.q = v; }) : find.q = v; else if (id === 'shelf' || id === 'sort') step(() => { find[id] = v; }); else return;
   if (id === 'sort') try { localStorage.setItem(SORT_KEY, find.sort); } catch (err) {}
   fillList();
 });
 $('view').addEventListener('click', e => {
   const t = e.target.closest('[data-jump]');
   if (!t) return;
-  if (t.dataset.jump) document.querySelector(`[data-letter="${t.dataset.jump}"]`).scrollIntoView();
-  else { scrollTo(0, 0); document.querySelector('.find input').focus(); }
+  if (t.dataset.jump) step(() => document.querySelector(`[data-letter="${t.dataset.jump}"]`).scrollIntoView());
+  else { step(() => scrollTo(0, 0)); document.querySelector('.find input').focus(); }
 });
-async function render() {
+/* 뒤로 가기: 화면을 옮기기 전에 보던 모습(찾던 말·고른 탭·읽던 자리)을 방문 기록에 적어 두고, 돌아오면 그대로 되살린다 */
+history.scrollRestoration = 'manual';
+let drawn = '', back = null;
+const snap = () => ({ y: scrollY, ...($('ib-list') ? { ib: { mode: ib.mode, q: ib.q, y: scrollY } } : $('list') ? { find: { q: find.q, shelf: find.shelf, sort: find.sort, y: scrollY } } : Hub.view()) });
+const step = act => { history.replaceState(snap(), ''); act(); history.pushState(snap(), ''); };
+async function draw() {
+  const s = back, here = location.hash;
+  back = null;
+  await render(s);
+  if (s && location.hash === here) scrollTo(0, s.y);
+}
+addEventListener('popstate', e => {
+  back = e.state;
+  if (back?.ib) Object.assign(ib, back.ib);
+  if (back?.find) Object.assign(find, back.find);
+  if (back && location.hash === drawn) draw();   // 주소가 바뀌는 이동은 hashchange 가 그린다
+});
+async function render(was) {
+  drawn = location.hash;
   if (/^#ib(\/|$)/.test(location.hash)) return renderInteractive(location.hash.slice(4));
   const [b, c, at] = location.hash.slice(1).split('/').map(x => x === '' ? undefined : Number(x));
   const book = books[b], ch = book?.chapters[c];
   if (!book) return books.length ? openList()
     : show('<div class="card">아직 받은 책이 없습니다. 「업데이트」를 눌러 구글에 로그인하고 책을 받아 주세요.</div>', '#');
-  if (!ch) { show('', 'book'); return Hub.open(books, b); }   // 허브와 같은 학습 화면 (book.js)
+  if (!ch) { show('', 'book'); return Hub.open(books, b, was?.book); }   // 허브와 같은 학습 화면 (book.js)
   let src = await load('src:' + book.sourceMd);
   if (!src) {
     try { say('원문 받는 중…'); await signIn(); src = await gunzip(await download(book.sourceMd + '.gz')); await save('src:' + book.sourceMd, src); say(''); }
@@ -406,10 +471,10 @@ async function render() {
   const nav = `<div class="nav"><button class="btn" data-go="${b}/${c}/${Math.max(0, at - PAGE)}" ${at ? '' : 'disabled'}>← 이전</button><button class="btn" data-go="${b}/${c}/${at + PAGE}" ${at + PAGE < src.length ? '' : 'disabled'}>다음 →</button></div>`;
   show(`<h2>${esc(ch.no)} ${esc(ch.title)}</h2><p class="soft">원문 ${esc(page)} ${Math.round(at / src.length * 100)}% 지점${s?.est ? ' · 추정 위치라 앞뒤로 어긋날 수 있습니다' : ''}</p>${nav}<div class="card src">${esc(src.slice(at, at + PAGE).replace(/\r/g, ''))}</div>${nav}`, 'src');
 }
-document.addEventListener('click', e => { const t = e.target.closest('[data-go]'); if (!t) return; if ($('list')) (location.hash === '#ib' ? ib : find).y = scrollY; location.hash = t.dataset.go; });
+document.addEventListener('click', e => { const t = e.target.closest('[data-go]'); if (!t) return; if ($('list')) (location.hash === '#ib' ? ib : find).y = scrollY; history.replaceState(snap(), ''); location.hash = t.dataset.go; });
 $('back').onclick = () => history.back();
 $('sync').onclick = sync;
-addEventListener('hashchange', () => { say(''); render(); });
+addEventListener('hashchange', () => { say(''); draw(); });
 navigator.serviceWorker?.register('sw.js');
 navigator.storage?.persist?.();
 showBackup();

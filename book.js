@@ -1186,14 +1186,29 @@ const Hub = (() => {
 
 
 
+  /* 뒤로 가기로 되살릴 화면: 고른 탭·장·분류와 펼친 자리. 읽음·퀴즈 답·메모 같은 기록은 넣지 않는다 */
+  const PLACE = ['bookTab', 'selectedConcept', 'selectedIdeaId', 'quoteTag', 'quoteMode', 'flashIndex', 'quizFilter'];
+  const folds = () => [...document.querySelectorAll('#view details')];
+  const place = () => ({ ...Object.fromEntries(PLACE.map(k => [k, state[k]])), ch: state.chapterByBook[state.bookId], glossary: uiSearch.glossaryFilter });
+  const shot = () => ({ y: window.scrollY, book: { id: state.bookId, place: place(), open: folds().map(d => d.open) } });
+  function putBack({ place: { ch, glossary, ...picked }, open }) {
+    Object.assign(state, picked); uiSearch.glossaryFilter = glossary;
+    if (ch) state.chapterByBook[state.bookId] = ch;
+    state.flashRevealed = false; saveState();
+    flowAt = state.bookId;   // 읽던 장으로 내려가지 않고 보던 자리로 간다(index.html 이 맞춘다)
+    render();
+    folds().forEach((d, i) => { d.open = Boolean(open[i]); });
+  }
+
   /* 책 화면을 연다. 다른 책으로 바뀌면 허브에서 책을 열 때처럼 선택 상태를 비운다 */
-  function open(books, idx) {
+  function open(books, idx, was) {
     allBooks = books; bookIdx = idx; book = books[idx];
     if (state.bookId !== book.id) {
       state.bookId = book.id; state.bookTab = 'overview'; state.selectedIdeaId = null;
       state.selectedConcept = null; state.quoteTag = 'ALL'; state.flashIndex = 0; state.flashRevealed = false;
       saveState();
     }
+    if (was?.id === book.id) return putBack(was);   // 뒤로 가기
     flowAt = '';   // 목록·원문에서 돌아오면 읽던 장으로 내려간다
     render();
   }
@@ -1201,14 +1216,20 @@ const Hub = (() => {
   const view = document.getElementById('view');
   view.addEventListener('click', e => {
     if (!onBookScreen()) return;
+    const was = shot(), fold = e.target.closest('summary')?.parentElement;
+    const moved = () => { const now = shot(); history.replaceState(was, ''); history.pushState(now, ''); };
+    if (fold) return void setTimeout(() => { if (fold.open && fold.isConnected) moved(); });
     const t = e.target.closest('button');
     if (!t) return;
 
-    if (handleBookClick(t)) return;
+    if (handleBookClick(t)) {
+      if (JSON.stringify(place()) !== JSON.stringify(was.book.place) || Math.abs(window.scrollY - was.y) > 100) moved();
+      return;
+    }
   });
   view.addEventListener('change', e => {
     if (!onBookScreen()) return;
-    if (e.target.id === 'book-switcher') location.hash = e.target.value;
+    if (e.target.id === 'book-switcher') { history.replaceState(shot(), ''); location.hash = e.target.value; }
   });
   view.addEventListener('input', e => {
     if (!onBookScreen()) return;
@@ -1259,6 +1280,7 @@ const Hub = (() => {
 
   return {
     open,
+    view: () => onBookScreen() ? shot() : {},
     state: () => state,
     /* 백업에서 합친 기록을 넣는다. 책 화면이면 다시 그린다 */
     setRecord(rec) { Object.assign(state, rec); saveState(); if (onBookScreen()) render(); },
