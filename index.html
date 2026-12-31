@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f3efe7">
+<meta name="theme-color" content="#ffffff">
 <meta name="robots" content="noindex">
 <title>독서학습허브</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;600&display=swap" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="hub.css">
 <style>
   /* 색·글자·단추는 hub.css(허브와 같은 모양)를 쓰고, 여기에는 앱에만 있는 부분만 둔다 */
@@ -47,6 +48,18 @@
   .ib-frame { display:block; width:100%; height:100%; border:0; background:#fff; }
   /* 허브의 가로 화면 메뉴 띠 자리는 앱에 없다 */
   @media (min-width: 560px) and (max-height: 500px) { body { padding-left:0; } }
+  /* 새 디자인(D-037): 앱에만 있는 목록·탭 */
+  header { background:var(--bg); }
+  header h1 { font-size:16px; }
+  .btn.row { border:0; border-bottom:1px solid var(--line); border-radius:0; background:none; padding:14px 0; margin:0; line-height:1.5; }
+  .btn.row b { font-size:16px; font-weight:700; color:var(--ink); letter-spacing:-.02em; }
+  .ib-list { border:0; background:none; border-radius:0; }
+  .ib-row, .ib-who { padding-inline:0; background:none; }
+  .letter { font-family:var(--serif); }
+  .jump .btn, .tabs .btn { border:0; border-radius:0; background:none; color:var(--text-muted); }
+  .tabs { gap:20px; border-bottom:1px solid var(--line); }
+  .tabs .btn { flex:0 0 auto; padding:10px 0; font-size:15px; }
+  .tabs .btn-primary { color:var(--ink); box-shadow:inset 0 -2px var(--primary); }
 </style>
 </head>
 <body>
@@ -54,10 +67,8 @@
 <main><p id="backup" class="soft"></p><p id="msg" class="soft" role="status"></p><div id="view"></div></main>
 <div class="toast" id="toast"></div>
 <script>
-// 폰 설정(밝게/어둡게)을 따른다
-const dark = matchMedia('(prefers-color-scheme: dark)');
-const setTheme = () => { document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light'; };
-setTheme(); dark.addEventListener?.('change', setTheme);
+// 폰이 어두운 모드여도 흰 바탕으로 읽는다(D-037)
+document.documentElement.dataset.theme = 'light';
 </script>
 <script src="config.js"></script>
 <script src="book.js"></script>
